@@ -1,9 +1,9 @@
-# SHA-256, as FIPS 180-4 defines it.
+# SHA-256, as FIPS 180-4 defines it, and the digest type of every algorithm,
+# whose examples need one.
 
 import blocks {fold_blocks}
-import digest {Digest.*}
 
-export {Sha256, sha256}
+export {Digest.*, Sha256, sha256}
 
 # Returns the SHA-256 digest of the bytes.
 sha256 : List(U8) -> Digest(Sha256)
@@ -49,6 +49,81 @@ Sha256 : {state: State, pending: List(U8), size: Nat}.(
       & start.update("d".to_utf8()).digest() == sha256("abd".to_utf8())
   )
 )
+
+# The digest of a message under one algorithm, such as `Digest(Sha256)`.
+#
+# Digests of different algorithms are different types, so they cannot be
+# compared by mistake. The algorithm is inferred from use, as when a download is
+# checked against the digest its publisher gives:
+#
+#     Digest.from_hex(published) == Ok(sha256(download))
+#
+# A digest can be a key in a `Map` or a `Set`.
+#
+# `==` may stop at the first byte that differs, and the time it takes can tell
+# an attacker how much of a guess was right. Do not use it to check a secret,
+# such as the digest of a message under a key.
+Digest(a) : List(U8).(
+  # Returns the digest with the bytes, or `Error(WrongSize)` when the
+  # algorithm's digests have another size.
+  from_bytes : List(U8) -> Result(Digest(a), [WrongSize({expected: Nat, found: Nat})])
+    where a.digest_size : Nat
+  from_bytes(bytes) ->
+    if bytes.size() == a.digest_size then Ok(Digest(bytes))
+    else Error(WrongSize({expected: a.digest_size, found: bytes.size()}))
+  expect Digest.from_bytes(sha256([]).to_bytes()) == Ok(sha256([]))
+  expect Digest.from_bytes([1, 2]).map(|digest| digest == sha256([]))
+    == Error(WrongSize({expected: 32, found: 2}))
+
+  # Returns the digest that hexadecimal digits spell, in either case, or
+  # `Error(Malformed)` for any other text, such as one that ends in a line break.
+  from_hex : Str -> Result(Digest(a), [Malformed]) where a.digest_size : Nat
+  from_hex(text) -> from_bytes(bytes_of_hex(text.to_utf8())?).set_error(Malformed)
+  expect Digest.from_hex(sha256([]).to_hex()) == Ok(sha256([]))
+  expect ["e3b0c442", sha256([]).to_hex().concat("\n")].all(|text|
+    Digest.from_hex(text).map(|digest| digest == sha256([])) == Error(Malformed)
+  )
+
+  # Returns the digest's bytes.
+  to_bytes : Digest(a) -> List(U8)
+  to_bytes(Digest(bytes)) -> bytes
+  expect sha256("abc".to_utf8()).to_bytes().keep(4) == [0xba, 0x78, 0x16, 0xbf]
+
+  # Returns the digest as lowercase hexadecimal digits, two for each byte.
+  to_hex : Digest(a) -> Str
+  to_hex(Digest(bytes)) -> Str.hex(bytes)
+  expect sha256("abc".to_utf8()).to_hex()
+    == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+  # Returns whether two digests have the same bytes.
+  equals : (Digest(a), Digest(a)) -> Bool
+
+  # Feeds the digest to the hasher, and returns the hasher.
+  hash_into : (Digest(a), h) -> h where Hasher(h)
+
+  # Returns the `Digest.from_hex` call that parses the digest.
+  inspect : Digest(a) -> Str
+  inspect(digest) -> "Digest.from_hex(\"${digest.to_hex()}\")"
+)
+
+bytes_of_hex : List(U8) -> Result(List(U8), [Malformed])
+bytes_of_hex(digits) -> (
+  {complete, remainder} = digits.blocks(2)
+  if !remainder.is_empty() then Error(Malformed)
+  else complete.try_map(|pair| pair is (
+    [high, low] then Ok(hex_digit(high)? * 16 + hex_digit(low)?)
+    _ then Error(Malformed)
+  ))
+)
+expect bytes_of_hex("00fF".to_utf8()) == Ok([0, 255])
+expect ["0", "0g", "0x", " 0", "+1"].all(|text| bytes_of_hex(text.to_utf8()) == Error(Malformed))
+
+hex_digit : U8 -> Result(U8, [Malformed])
+hex_digit(digit)
+  if '0' <= digit & digit <= '9' then Ok(digit - '0')
+  if 'a' <= digit & digit <= 'f' then Ok(digit - 'a' + 10)
+  if 'A' <= digit & digit <= 'F' then Ok(digit - 'A' + 10)
+  else Error(Malformed)
 
 State = (U32, U32, U32, U32, U32, U32, U32, U32)
 

@@ -2,7 +2,7 @@
 # https://github.com/BLAKE3-team/BLAKE3-specs
 
 import blocks {fold_blocks}
-import digest {Digest.*}
+import sha256 {Digest.*}
 
 export {Blake3, blake3}
 
@@ -29,15 +29,17 @@ Blake3 : {key: Words, mode: U32, tree: Tree, pending: List(U8)}.(
   expect Blake3.empty.digest() == blake3([])
 
   # Returns the BLAKE3 of an empty message under a secret key of 32 bytes, or
-  # `Error(Malformed)` for a key of another size.
+  # `Error(WrongSize)` for a key of another size.
   #
   # Only someone with the key can compute the digest, so it shows that the
   # message came from them and was not changed.
-  with_key : List(U8) -> Result(Blake3, [Malformed])
+  with_key : List(U8) -> Result(Blake3, [WrongSize({expected: Nat, found: Nat})])
   with_key(key) ->
-    if key.size() == 32 then Ok(start(words(key), keyed_hash)) else Error(Malformed)
+    if key.size() == 32 then Ok(start(words(key), keyed_hash))
+    else Error(WrongSize({expected: 32, found: key.size()}))
   expect Blake3.with_key(List.repeat(7, 32)).map(.digest()) != Ok(blake3([]))
-  expect Blake3.with_key("password".to_utf8()).map(.digest()) == Error(Malformed)
+  expect Blake3.with_key("password".to_utf8()).map(.digest())
+    == Error(WrongSize({expected: 32, found: 8}))
 
   # Returns a BLAKE3 that derives keys: its message is a secret with plenty of
   # randomness, and its digest is a new key for the purpose that the context

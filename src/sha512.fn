@@ -1,7 +1,7 @@
 # SHA-512 and SHA-384, as FIPS 180-4 defines them.
 
 import blocks {fold_blocks}
-import digest {Digest.*}
+import sha256 {Digest.*}
 
 export {Sha384, Sha512, sha384, sha512}
 
