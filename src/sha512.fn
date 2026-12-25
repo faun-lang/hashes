@@ -1,0 +1,204 @@
+# SHA-512 and SHA-384, as FIPS 180-4 defines them.
+
+import blocks {fold_blocks}
+import digest {Digest.*}
+
+export {Sha384, Sha512, sha384, sha512}
+
+# Returns the SHA-512 digest of the bytes.
+sha512 : List(U8) -> Digest(Sha512)
+sha512(bytes) -> Sha512.empty.update(bytes).digest()
+expect sha512("abc".to_utf8()).to_hex()
+  == "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+
+# The SHA-512 of a message that arrives in pieces.
+#
+# It is a value, so messages that start alike can share the work done on their
+# start.
+Sha512 : Progress.(
+  # The size of a digest in bytes, 64.
+  digest_size : Nat
+  digest_size = 64
+
+  # The SHA-512 of a message with no bytes so far.
+  empty : Sha512
+  empty = Sha512({state: initial512, pending: [], size: 0})
+  expect Sha512.empty.digest() == sha512([])
+
+  # Adds the bytes to the end of the message.
+  update : (Sha512, List(U8)) -> Sha512
+  update(Sha512(progress), bytes) -> Sha512(extend(progress, bytes))
+  expect Sha512.empty.update("ab".to_utf8()).update("c".to_utf8()).digest()
+    == sha512("abc".to_utf8())
+
+  # Returns the digest of the message so far. The message can still grow.
+  digest : Sha512 -> Digest(Sha512)
+  digest(Sha512(progress)) -> Digest(finish(progress))
+  expect (
+    start = Sha512.empty.update("ab".to_utf8())
+    start.digest() == sha512("ab".to_utf8())
+      & start.update("c".to_utf8()).digest() == sha512("abc".to_utf8())
+      & start.update("d".to_utf8()).digest() == sha512("abd".to_utf8())
+  )
+)
+
+# Returns the SHA-384 digest of the bytes.
+sha384 : List(U8) -> Digest(Sha384)
+sha384(bytes) -> Sha384.empty.update(bytes).digest()
+expect sha384("abc".to_utf8()).to_hex()
+  == "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+
+# The SHA-384 of a message that arrives in pieces.
+#
+# It is a value, so messages that start alike can share the work done on their
+# start.
+Sha384 : Progress.(
+  # The size of a digest in bytes, 48.
+  digest_size : Nat
+  digest_size = 48
+
+  # The SHA-384 of a message with no bytes so far.
+  empty : Sha384
+  empty = Sha384({state: initial384, pending: [], size: 0})
+  expect Sha384.empty.digest() == sha384([])
+
+  # Adds the bytes to the end of the message.
+  update : (Sha384, List(U8)) -> Sha384
+  update(Sha384(progress), bytes) -> Sha384(extend(progress, bytes))
+  expect Sha384.empty.update("ab".to_utf8()).update("c".to_utf8()).digest()
+    == sha384("abc".to_utf8())
+
+  # Returns the digest of the message so far. The message can still grow.
+  digest : Sha384 -> Digest(Sha384)
+  digest(Sha384(progress)) -> Digest(finish(progress).keep(48))
+  expect (
+    start = Sha384.empty.update("ab".to_utf8())
+    start.digest() == sha384("ab".to_utf8())
+      & start.update("c".to_utf8()).digest() == sha384("abc".to_utf8())
+      & start.update("d".to_utf8()).digest() == sha384("abd".to_utf8())
+  )
+)
+
+# The state after some blocks, the bytes since, at most a block, and the size
+# of the message so far.
+Progress = {state: State, pending: List(U8), size: Nat}
+
+extend : (Progress, List(U8)) -> Progress
+extend({state, pending, size}, bytes) -> (
+  (state, pending) = fold_blocks(state, pending, bytes, 128, compress)
+  {state, pending, size: size + bytes.size()}
+)
+
+finish : Progress -> List(U8)
+finish({state, pending, size}) -> (
+  (a, b, c, d, e, f, g, h) = padded(pending, size).blocks(128).complete.fold(state, compress)
+  [a, b, c, d, e, f, g, h].flat_map(bytes_of_word)
+)
+
+State = (U64, U64, U64, U64, U64, U64, U64, U64)
+
+initial384 : State
+initial384 = (
+  0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939,
+  0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4,
+)
+
+initial512 : State
+initial512 = (
+  0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+  0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
+)
+
+# Follows the bytes after the last hashed block with a one bit, zeros to fill a block, and its size in bits.
+padded : (List(U8), Nat) -> List(U8)
+padded(pending, size) -> [
+  *pending,
+  0x80,
+  *List.repeat(0, (239 - size % 128) % 128),
+  *bytes_of_word(U64.wrap(size * 8 / 2.pow(64))),
+  *bytes_of_word(U64.wrap(size * 8)),
+]
+expect [0, 111, 112, 127].map(|n| padded(List.repeat(1, n), n).size()) == [128, 128, 256, 256]
+expect padded([1, 1, 1], 3).drop(124) == [0, 0, 0, 24]
+
+bytes_of_word : U64 -> List(U8)
+bytes_of_word(word) -> (
+  (a, b, c, d, e, f, g, h) = word.to_be_bytes()
+  [a, b, c, d, e, f, g, h]
+)
+
+compress : (State, List(U8)) -> State
+compress(state is (a, b, c, d, e, f, g, h), block) -> (
+  (a2, b2, c2, d2, e2, f2, g2, h2) =
+    round_constants.zip(schedule(words(block))).fold(state, round)
+  (a + a2, b + b2, c + c2, d + d2, e + e2, f + f2, g + g2, h + h2)
+)
+
+round : (State, (U64, U64)) -> State
+round((a, b, c, d, e, f, g, h), (constant, word)) -> (
+  t1 = h + big_sigma1(e) + choose(e, f, g) + constant + word
+  t2 = big_sigma0(a) + majority(a, b, c)
+  (t1 + t2, a, b, c, d + t1, e, f, g)
+)
+
+words : List(U8) -> List(U64)
+words([a, b, c, d, e, f, g, h, *rest]) ->
+  [U64.of_be_bytes(a, b, c, d, e, f, g, h), *words(rest)]
+words(_) -> []
+
+# Extends a block's 16 words to one for each round.
+schedule : List(U64) -> List(U64)
+schedule(block) -> 64.times(block, |words|
+  words.append(
+    small_sigma1(back(words, 2))
+      + back(words, 7)
+      + small_sigma0(back(words, 15))
+      + back(words, 16),
+  )
+)
+
+# Returns the word `distance` places from the end.
+back : (List(U64), Nat) -> U64
+back(words, distance) -> words.get(words.size() - distance).ok_or(0)
+
+choose : (U64, U64, U64) -> U64
+choose(e, f, g) -> (e & f) ^ (!e & g)
+
+majority : (U64, U64, U64) -> U64
+majority(a, b, c) -> (a & b) ^ (a & c) ^ (b & c)
+
+big_sigma0 : U64 -> U64
+big_sigma0(x) -> x.rotate_right(28) ^ x.rotate_right(34) ^ x.rotate_right(39)
+
+big_sigma1 : U64 -> U64
+big_sigma1(x) -> x.rotate_right(14) ^ x.rotate_right(18) ^ x.rotate_right(41)
+
+small_sigma0 : U64 -> U64
+small_sigma0(x) -> x.rotate_right(1) ^ x.rotate_right(8) ^ (x >> 7)
+
+small_sigma1 : U64 -> U64
+small_sigma1(x) -> x.rotate_right(19) ^ x.rotate_right(61) ^ (x >> 6)
+
+round_constants : List(U64)
+round_constants = [
+  0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
+  0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
+  0xd807aa98a3030242, 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
+  0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235, 0xc19bf174cf692694,
+  0xe49b69c19ef14ad2, 0xefbe4786384f25e3, 0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65,
+  0x2de92c6f592b0275, 0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
+  0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f, 0xbf597fc7beef0ee4,
+  0xc6e00bf33da88fc2, 0xd5a79147930aa725, 0x06ca6351e003826f, 0x142929670a0e6e70,
+  0x27b70a8546d22ffc, 0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
+  0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6, 0x92722c851482353b,
+  0xa2bfe8a14cf10364, 0xa81a664bbc423001, 0xc24b8b70d0f89791, 0xc76c51a30654be30,
+  0xd192e819d6ef5218, 0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
+  0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8,
+  0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb, 0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3,
+  0x748f82ee5defb2fc, 0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
+  0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915, 0xc67178f2e372532b,
+  0xca273eceea26619c, 0xd186b8c721c0c207, 0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178,
+  0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
+  0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c,
+  0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
+]

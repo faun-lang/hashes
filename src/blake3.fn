@@ -1,0 +1,259 @@
+# BLAKE3, as its specification defines it:
+# https://github.com/BLAKE3-team/BLAKE3-specs
+
+import blocks {fold_blocks}
+import digest {Digest.*}
+
+export {Blake3, blake3}
+
+# Returns the BLAKE3 digest of the bytes.
+blake3 : List(U8) -> Digest(Blake3)
+blake3(bytes) -> Blake3.empty.update(bytes).digest()
+expect blake3("abc".to_utf8()).to_hex()
+  == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+expect blake3([]).to_hex()
+  == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+
+# The BLAKE3 of a message that arrives in pieces.
+#
+# It is a value, so messages that start alike can share the work done on their
+# start.
+Blake3 : {key: Words, mode: U32, tree: Tree, pending: List(U8)}.(
+  # The size of a digest in bytes, 32.
+  digest_size : Nat
+  digest_size = 32
+
+  # The BLAKE3 of a message with no bytes so far.
+  empty : Blake3
+  empty = start(initial, 0)
+  expect Blake3.empty.digest() == blake3([])
+
+  # Returns the BLAKE3 of an empty message under a secret key of 32 bytes, or
+  # `Error(Malformed)` for a key of another size.
+  #
+  # Only someone with the key can compute the digest, so it shows that the
+  # message came from them and was not changed.
+  with_key : List(U8) -> Result(Blake3, [Malformed])
+  with_key(key) ->
+    if key.size() == 32 then Ok(start(words(key), keyed_hash)) else Error(Malformed)
+  expect Blake3.with_key(List.repeat(7, 32)).map(.digest()) != Ok(blake3([]))
+  expect Blake3.with_key("password".to_utf8()).map(.digest()) == Error(Malformed)
+
+  # Returns a BLAKE3 that derives keys: its message is a secret with plenty of
+  # randomness, and its digest is a new key for the purpose that the context
+  # names.
+  #
+  # Write the context into the program, such as `"example.com 2026-12-25 session
+  # tokens"`, and use it for nothing else. A password is not random enough to
+  # be the message.
+  with_context : Str -> Blake3
+  with_context(context) -> (
+    key = start(initial, derive_key_context).update(context.to_utf8()).digest()
+    start(words(key.to_bytes()), derive_key_material)
+  )
+  expect (
+    secret = List.repeat(7, 32)
+    Blake3.with_context("example.com cookies").update(secret).digest()
+      != Blake3.with_context("example.com email").update(secret).digest()
+  )
+
+  # Adds the bytes to the end of the message.
+  update : (Blake3, List(U8)) -> Blake3
+  update(Blake3({key, mode, tree, pending}), bytes) -> (
+    (tree, pending) = fold_blocks(tree, pending, bytes, 1024, |{subtrees, chunks}, chunk| (
+      value = chaining_value(last_block(key, mode, chunks, chunk))
+      {subtrees: add_subtree(subtrees, value, chunks + 1, key, mode), chunks: chunks + 1}
+    ))
+    Blake3({key, mode, tree, pending})
+  )
+  expect Blake3.empty.update("ab".to_utf8()).update("c".to_utf8()).digest()
+    == blake3("abc".to_utf8())
+
+  # Returns the digest of the message so far. The message can still grow.
+  digest : Blake3 -> Digest(Blake3)
+  digest(blake3) -> Digest(blake3.output(32))
+  expect (
+    start = Blake3.empty.update("ab".to_utf8())
+    start.digest() == blake3("ab".to_utf8())
+      & start.update("c".to_utf8()).digest() == blake3("abc".to_utf8())
+      & start.update("d".to_utf8()).digest() == blake3("abd".to_utf8())
+  )
+
+  # Returns a digest of any number of bytes.
+  #
+  # A shorter one is the beginning of a longer one, and the first 32 bytes are
+  # the bytes of `digest`.
+  output : (Blake3, Nat) -> List(U8)
+  output(blake3, size) -> (
+    root = root_node(blake3)
+    List.range((size + 63) / 64)
+      .flat_map(|counter| bytes_of_block(compress({counter, flags: root.flags | is_root, *root})))
+      .keep(size)
+  )
+  expect Str.hex(Blake3.empty.output(8)) == "af1349b9f5f9a1a6"
+  expect Blake3.empty.output(100).keep(32) == blake3([]).to_bytes()
+)
+
+Words = (U32, U32, U32, U32, U32, U32, U32, U32)
+
+Block = (
+  U32, U32, U32, U32, U32, U32, U32, U32,
+  U32, U32, U32, U32, U32, U32, U32, U32,
+)
+
+# The value of each whole subtree of 1024-byte chunks so far, the largest
+# first: one for each one bit in the number of chunks.
+Tree = {subtrees: List(Words), chunks: Nat}
+
+# The input of one compression. Compressing it gives the value of a chunk's
+# next block, of a subtree or, with `is_root`, of the message.
+Node = {value: Words, block: Block, counter: Nat, size: Nat, flags: U32}
+
+initial : Words
+initial = (
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+)
+
+chunk_start : U32
+chunk_start = 1
+
+chunk_end : U32
+chunk_end = 2
+
+is_parent : U32
+is_parent = 4
+
+is_root : U32
+is_root = 8
+
+keyed_hash : U32
+keyed_hash = 16
+
+derive_key_context : U32
+derive_key_context = 32
+
+derive_key_material : U32
+derive_key_material = 64
+
+start : (Words, U32) -> Blake3
+start(key, mode) -> Blake3({key, mode, tree: {subtrees: [], chunks: 0}, pending: []})
+
+# Adds the subtree that brings the number of its size to `count`, and joins
+# pairs of equal size.
+add_subtree : (List(Words), Words, Nat, Words, U32) -> List(Words)
+add_subtree([*larger, left], right, count, key, mode) if count % 2 == 0 then
+  add_subtree(larger, chaining_value(parent(left, right, key, mode)), count / 2, key, mode)
+add_subtree(subtrees, value, _, _, _) -> subtrees.append(value)
+
+root_node : Blake3 -> Node
+root_node(Blake3({key, mode, tree, pending})) ->
+  tree.subtrees.fold_right(last_block(key, mode, tree.chunks, pending), |left, node|
+    parent(left, chaining_value(node), key, mode)
+  )
+
+parent : (Words, Words, Words, U32) -> Node
+parent((a, b, c, d, e, f, g, h), (i, j, k, l, m, n, o, p), key, mode) -> {
+  value: key,
+  block: (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p),
+  counter: 0,
+  size: 64,
+  flags: mode | is_parent,
+}
+
+# Compresses every block of a chunk but its last, which it returns.
+last_block : (Words, U32, Nat, List(U8)) -> Node
+last_block(key, mode, counter, chunk) -> (
+  ((value, flags), bytes) =
+    fold_blocks((key, mode | chunk_start), [], chunk, 64, |(value, flags), bytes| (
+      node = {value, block: block(bytes), counter, size: 64, flags}
+      (chaining_value(node), mode)
+    ))
+  size = bytes.size()
+  zeros = List.repeat(0, 64 - size)
+  {value, block: block(bytes.concat(zeros)), counter, size, flags: flags | chunk_end}
+)
+
+block : List(U8) -> Block
+block(bytes) -> little_endian_words(bytes) is (
+  [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] then
+    (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p)
+  _ then (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+)
+
+words : List(U8) -> Words
+words(bytes) -> little_endian_words(bytes) is (
+  [a, b, c, d, e, f, g, h] then (a, b, c, d, e, f, g, h)
+  _ then (0, 0, 0, 0, 0, 0, 0, 0)
+)
+
+little_endian_words : List(U8) -> List(U32)
+little_endian_words([a, b, c, d, *rest]) ->
+  [U32.of_le_bytes(a, b, c, d), *little_endian_words(rest)]
+little_endian_words(_) -> []
+
+bytes_of_block : Block -> List(U8)
+bytes_of_block((a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p)) ->
+  [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p].flat_map(bytes_of_word)
+
+bytes_of_word : U32 -> List(U8)
+bytes_of_word(word) -> (
+  (a, b, c, d) = word.to_le_bytes()
+  [a, b, c, d]
+)
+
+chaining_value : Node -> Words
+chaining_value(node) -> (
+  (a, b, c, d, e, f, g, h, _, _, _, _, _, _, _, _) = compress(node)
+  (a, b, c, d, e, f, g, h)
+)
+
+compress : Node -> Block
+compress({value, block, counter, size, flags}) -> (
+  (a, b, c, d, e, f, g, h) = value
+  (i, j, k, l, _, _, _, _) = initial
+  start = (
+    a, b, c, d, e, f, g, h, i, j, k, l,
+    U32.wrap(counter), U32.wrap(counter / 2.pow(32)), U32.wrap(size), flags,
+  )
+  ((s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15), _) =
+    7.times((start, block), |(state, words)| (round(state, words), permute(words)))
+  (
+    s0 ^ s8, s1 ^ s9, s2 ^ s10, s3 ^ s11, s4 ^ s12, s5 ^ s13, s6 ^ s14, s7 ^ s15,
+    s8 ^ a, s9 ^ b, s10 ^ c, s11 ^ d, s12 ^ e, s13 ^ f, s14 ^ g, s15 ^ h,
+  )
+)
+
+permute : Block -> Block
+permute((a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p)) ->
+  (c, g, d, k, h, a, e, n, b, l, m, f, j, o, p, i)
+
+# Mixes the state's four columns, and then its four diagonals.
+round : (Block, Block) -> Block
+round(
+  (s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15),
+  (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p),
+) -> (
+  (s0, s4, s8, s12) = mix(s0, s4, s8, s12, a, b)
+  (s1, s5, s9, s13) = mix(s1, s5, s9, s13, c, d)
+  (s2, s6, s10, s14) = mix(s2, s6, s10, s14, e, f)
+  (s3, s7, s11, s15) = mix(s3, s7, s11, s15, g, h)
+  (s0, s5, s10, s15) = mix(s0, s5, s10, s15, i, j)
+  (s1, s6, s11, s12) = mix(s1, s6, s11, s12, k, l)
+  (s2, s7, s8, s13) = mix(s2, s7, s8, s13, m, n)
+  (s3, s4, s9, s14) = mix(s3, s4, s9, s14, o, p)
+  (s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15)
+)
+
+mix : (U32, U32, U32, U32, U32, U32) -> (U32, U32, U32, U32)
+mix(a, b, c, d, x, y) -> (
+  a = a + b + x
+  d = (d ^ a).rotate_right(16)
+  c = c + d
+  b = (b ^ c).rotate_right(12)
+  a = a + b + y
+  d = (d ^ a).rotate_right(8)
+  c = c + d
+  b = (b ^ c).rotate_right(7)
+  (a, b, c, d)
+)

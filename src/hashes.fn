@@ -1,0 +1,103 @@
+# Digests that name a message, and checksums that catch accidents.
+
+package {}
+
+import blake3 {Blake3, blake3}
+import checksum {Adler32, Crc32, adler32, crc32}
+import digest {Digest}
+import sha256 {Sha256, sha256}
+import sha512 {Sha384, Sha512, sha384, sha512}
+
+export {
+  # Digests
+  Digest,
+  Blake3,
+  Sha256,
+  Sha384,
+  Sha512,
+  blake3,
+  sha256,
+  sha384,
+  sha512,
+
+  # Checksums
+  Crc32,
+  Adler32,
+  crc32,
+  adler32,
+}
+
+expect Digest.from_hex(sha256([]).to_hex()) == Ok(sha256([]))
+expect Digest.from_bytes(sha256([]).to_bytes()) == Ok(sha256([]))
+expect Digest.from_hex("E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855") == Ok(sha256([]))
+expect [sha256([]).to_hex().concat("00"), "e3b0", ""].all(|hex|
+  Digest.from_hex(hex).map(|digest| digest == sha256([])) == Error(Malformed)
+)
+expect sha512([]).to_bytes().size() == Sha512.digest_size
+expect Set.of_list([sha256([]), sha256([1]), sha256([])]).size() == 2
+expect sha256([]).inspect().starts_with("Digest.from_hex(\"e3b0c44298fc1c14")
+
+# FIPS 180-4's longer examples.
+two_blocks : List(U8)
+two_blocks = "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmn"
+  .concat("hijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu")
+  .to_utf8()
+expect sha256(two_blocks).to_hex()
+  == "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
+expect sha384(two_blocks).to_hex()
+  == "09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039"
+expect sha512(two_blocks).to_hex()
+  == "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909"
+
+# However a message is split, its digest is the same.
+expect (
+  message = List.range(1300).map(U8.wrap)
+  [0, 1, 63, 64, 65, 127, 128, 129, 1024, 1025, 1300].all(|size| (
+    (start, end) = message.split_at(size)
+    Sha256.empty.update(start).update(end).digest() == sha256(message)
+      & Sha384.empty.update(start).update(end).digest() == sha384(message)
+      & Sha512.empty.update(start).update(end).digest() == sha512(message)
+      & Blake3.empty.update(start).update(end).digest() == blake3(message)
+      & Crc32.empty.update(start).update(end).value() == crc32(message)
+      & Adler32.empty.update(start).update(end).value() == adler32(message)
+  ))
+)
+
+# From the official test vectors, whose messages count up to 250 again and
+# again: https://github.com/BLAKE3-team/BLAKE3/blob/master/test_vectors
+counting : Nat -> List(U8)
+counting(size) -> List.range(size).map(|n| U8.wrap(n % 251))
+
+expect [
+  (0, "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"),
+  (1, "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213"),
+  (63, "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b"),
+  (64, "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98"),
+  (65, "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee"),
+  (1023, "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11"),
+  (1024, "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7"),
+  (1025, "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444"),
+  (2048, "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a"),
+  (2049, "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030"),
+  (3072, "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2"),
+  (3073, "7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd3"),
+  (4096, "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969"),
+  (4097, "9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb995"),
+  (5120, "9cadc15fed8b5d854562b26a9536d9707cadeda9b143978f319ab34230535833"),
+  (5121, "628bd2cb2004694adaab7bbd778a25df25c47b9d4155a55f8fbd79f2fe154cff"),
+  (6144, "3e2e5b74e048f3add6d21faab3f83aa44d3b2278afb83b80b3c35164ebeca205"),
+  (6145, "f1323a8631446cc50536a9f705ee5cb619424d46887f3c376c695b70e0f0507f"),
+  (7168, "61da957ec2499a95d6b8023e2b0e604ec7f6b50e80a9678b89d2628e99ada77a"),
+  (7169, "a003fc7a51754a9b3c7fae0367ab3d782dccf28855a03d435f8cfe74605e7817"),
+  (8192, "aae792484c8efe4f19e2ca7d371d8c467ffb10748d8a5a1ae579948f718a2a63"),
+  (8193, "bab6c09cb8ce8cf459261398d2e7aef35700bf488116ceb94a36d0f5f1b7bc3b"),
+].all(|(size, hex)| Digest.from_hex(hex) == Ok(blake3(counting(size))))
+expect Blake3.with_key("whats the Elvish word for friend".to_utf8())
+  .map(|keyed| Str.hex(keyed.update(counting(3073)).output(40)))
+  == Ok("68dede9bef00ba89e43f31a6825f4cf433389fedae75c04ee9f0cf16a427c95a96d6da3fe985054d")
+expect Str.hex(
+  Blake3.with_context("BLAKE3 2019-12-27 16:29:52 test vectors context")
+    .update(counting(3073))
+    .output(40),
+) == "72613c9ec9ff7e40f8f5c173784c532ad852e827dba2bf85b2ab4b76f7079081576288e552647a9d"
+expect Str.hex(Blake3.empty.update(counting(1025)).output(200).drop(190)) == "42d335327eeeb329bbc9"

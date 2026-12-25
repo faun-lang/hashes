@@ -1,0 +1,16 @@
+export {fold_blocks}
+
+# Combines the blocks of a message that arrives in pieces: `pending` is the
+# end of the last piece and `bytes` the next. Returns the state after every
+# block that more bytes follow, and the bytes after those, at most a block.
+fold_blocks : (s, List(U8), List(U8), Nat, (s, List(U8)) -> s) -> (s, List(U8))
+fold_blocks(state, pending, bytes, block_size, combine)
+  if pending.size() + bytes.size() <= block_size then (state, pending.concat(bytes))
+  else (
+    missing = block_size - pending.size()
+    next = combine(state, pending.concat(bytes.keep(missing)))
+    fold_blocks(next, [], bytes.drop(missing), block_size, combine)
+  )
+expect fold_blocks([], [1], [2, 3, 4, 5], 2, List.append) == ([[1, 2], [3, 4]], [5])
+expect fold_blocks([], [1], [2, 3, 4], 2, List.append) == ([[1, 2]], [3, 4])
+expect fold_blocks([], [1], [], 2, List.append) == ([], [1])

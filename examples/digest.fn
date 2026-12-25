@@ -1,0 +1,36 @@
+# Prints the digest or checksum of standard input, read 64 KiB at a time, so
+# the input can be of any size:
+#
+#     faun run examples/digest.fn blake3 < big.iso
+
+package {
+  uses: {
+    hashes: "../src/hashes"
+  }
+}
+
+import faun.host {Host}
+import hashes {Adler32, Blake3, Crc32, Sha256, Sha384, Sha512}
+
+# Adds the rest of standard input to the hash.
+read! : (Host, h) => h where h.update : (h, List(U8)) -> h
+read!(host, hash) -> host.stdin.read_some!(65536) is (
+  Ok(Data(bytes)) then read!(host, hash.update(bytes))
+  Ok(End) then hash
+  Error(_) then host.exit!(1)
+)
+
+main! : Host => []
+main!(host) -> (
+  text = host.args!().get(1).set_error(NotUtf8).try_map(Str.from_utf8) is (
+    Ok("blake3") then read!(host, Blake3.empty).digest().to_hex()
+    Ok("sha256") then read!(host, Sha256.empty).digest().to_hex()
+    Ok("sha384") then read!(host, Sha384.empty).digest().to_hex()
+    Ok("sha512") then read!(host, Sha512.empty).digest().to_hex()
+    Ok("crc32") then read!(host, Crc32.empty).value().inspect()
+    Ok("adler32") then read!(host, Adler32.empty).value().inspect()
+    _ then host.exit!(2)
+  )
+  host.println!(text)
+  host.exit!(0)
+)
