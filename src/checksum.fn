@@ -1,4 +1,5 @@
-# CRC-32 and Adler-32: small checksums that catch accidents, not tampering.
+# CRC-32 and Adler-32, small checksums that detect accidental changes. Anyone
+# can change a message and keep its checksum.
 
 export {Crc32, Adler32, crc32, adler32}
 
@@ -18,8 +19,8 @@ expect adler32([]) == 1
 
 # The CRC-32 of a message that arrives in pieces.
 #
-# It is a value, so messages that start alike can share the work done on their
-# start.
+# If several messages start with the same bytes, you can add those bytes once
+# and continue from the result for each message.
 Crc32 : U32.(
   # The CRC-32 of a message with no bytes so far.
   empty : Crc32
@@ -47,8 +48,8 @@ Crc32 : U32.(
 
 # The Adler-32 of a message that arrives in pieces.
 #
-# It is a value, so messages that start alike can share the work done on their
-# start.
+# If several messages start with the same bytes, you can add those bytes once
+# and continue from the result for each message.
 Adler32 : {low: U64, high: U64}.(
   # The Adler-32 of a message with no bytes so far.
   empty : Adler32
@@ -78,8 +79,8 @@ Adler32 : {low: U64, high: U64}.(
 )
 
 # Slicing-by-8, from Kounavis and Berry, "A Systematic Approach to Building
-# High Performance Software-based CRC Generators" (2005): eight bytes a step,
-# each looked up in the table for how many bytes follow it.
+# High Performance Software-based CRC Generators" (2005). Each step reads eight
+# bytes, and looks up each one in the table for the number of bytes after it.
 add_to_crc : (U32, List(U8)) -> U32
 add_to_crc(register, [a, b, c, d, e, f, g, h, *rest]) -> (
   first = register ^ U32.of_le_bytes(a, b, c, d)
@@ -99,13 +100,14 @@ add_to_crc(register, bytes) -> bytes.fold(register, |crc, byte|
   remainder(0, crc ^ U32.of_u8(byte)) ^ (crc >> 8)
 )
 
-# Returns what the low byte of `word` leaves in the register once `following`
-# more zero bytes have been added.
+# Returns the value of a register of zero after adding the low byte of `word`
+# and then `following` zero bytes.
 remainder : (Nat, U32) -> U32
 remainder(following, word) ->
   remainders.get(following * 256 + (word & 0xff).to_nat()).ok_or(0)
 
-# 256 entries for no following byte, then 256 for one, up to seven.
+# The first 256 entries are for no following bytes, the next 256 for one, and so
+# on up to seven.
 remainders : List(U32)
 remainders = (
   first = List.range(256).map(|byte| 8.times(U32.wrap(byte), shifted))
@@ -116,13 +118,14 @@ remainders = (
   ))
 )
 
-# The reflected polynomial, 0xedb88320, divides out each one bit.
+# Shifts out one bit and, if it was set, XORs the register with the reflected
+# polynomial, 0xedb88320.
 shifted : U32 -> U32
 shifted(register) ->
   (register >> 1) ^ (if (register & 1) == 1 then 0xedb88320 else 0)
 
-# The low sum is of the bytes, and the high sum of the low sums. In 64 bits
-# neither overflows within 4 MiB, so they are reduced that often.
+# The low sum adds up the bytes, and the high sum adds up the low sums. Neither
+# can overflow 64 bits within 4 MiB, so they are reduced after each 4 MiB.
 add_to_adler : ({low: U64, high: U64}, List(U8)) -> {low: U64, high: U64}
 add_to_adler(sums, []) -> sums
 add_to_adler(sums, bytes) -> (

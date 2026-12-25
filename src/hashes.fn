@@ -1,4 +1,4 @@
-# Digests that name a message, and checksums that catch accidents.
+# Digests that identify a message, and checksums that detect accidental changes.
 
 package {}
 
@@ -46,7 +46,7 @@ expect sha384(two_blocks).to_hex()
 expect sha512(two_blocks).to_hex()
   == "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909"
 
-# However a message is split, its digest is the same.
+# A message has the same digest no matter how it is split.
 expect (
   message = List.range(1300).map(U8.wrap)
   [0, 1, 63, 64, 65, 127, 128, 129, 1024, 1025, 1300].all(|size| (
@@ -60,8 +60,8 @@ expect (
   ))
 )
 
-# From the official test vectors, whose messages count up to 250 again and
-# again: https://github.com/BLAKE3-team/BLAKE3/blob/master/test_vectors
+# From the official test vectors, whose messages repeat the bytes 0 to 250:
+# https://github.com/BLAKE3-team/BLAKE3/blob/master/test_vectors
 counting : Nat -> List(U8)
 counting(size) -> List.range(size).map(|n| U8.wrap(n % 251))
 

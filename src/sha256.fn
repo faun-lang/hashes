@@ -1,5 +1,5 @@
-# SHA-256, as FIPS 180-4 defines it, and the digest type of every algorithm,
-# whose examples need one.
+# SHA-256, as FIPS 180-4 defines it, and the digest type of every algorithm. The
+# type is here because its examples need a digest.
 
 import blocks {fold_blocks}
 
@@ -15,8 +15,8 @@ expect sha256([]).to_hex()
 
 # The SHA-256 of a message that arrives in pieces.
 #
-# It is a value, so messages that start alike can share the work done on their
-# start.
+# If several messages start with the same bytes, you can add those bytes once
+# and continue from the result for each message.
 Sha256 : {state: State, pending: List(U8), size: Nat}.(
   # The size of a digest in bytes, 32.
   digest_size : Nat
@@ -53,16 +53,16 @@ Sha256 : {state: State, pending: List(U8), size: Nat}.(
 # The digest of a message under one algorithm, such as `Digest(Sha256)`.
 #
 # Digests of different algorithms are different types, so they cannot be
-# compared by mistake. The algorithm is inferred from use, as when a download is
-# checked against the digest its publisher gives:
+# compared by mistake. The algorithm is inferred from how the digest is used.
+# This checks a download against a published SHA-256 digest:
 #
 #     Digest.from_hex(published) == Ok(sha256(download))
 #
 # A digest can be a key in a `Map` or a `Set`.
 #
-# `==` may stop at the first byte that differs, and the time it takes can tell
-# an attacker how much of a guess was right. Do not use it to check a secret,
-# such as the digest of a message under a key.
+# Do not use `==` to check a secret, such as the digest of a message under a
+# key. It may stop at the first byte that differs, so an attacker can measure
+# the time it takes to find out how much of a guess was right.
 Digest(a) : List(U8).(
   # Returns the digest with the bytes, or `Error(WrongSize)` when the
   # algorithm's digests have another size.
@@ -75,8 +75,9 @@ Digest(a) : List(U8).(
   expect Digest.from_bytes([1, 2]).map(|digest| digest == sha256([]))
     == Error(WrongSize({expected: 32, found: 2}))
 
-  # Returns the digest that hexadecimal digits spell, in either case, or
-  # `Error(Malformed)` for any other text, such as one that ends in a line break.
+  # Parses a digest from hexadecimal digits in either case. Returns
+  # `Error(Malformed)` for any other text, such as one that ends in a line
+  # break, and when the algorithm's digests have another size.
   from_hex : Str -> Result(Digest(a), [Malformed]) where a.digest_size : Nat
   from_hex(text) -> from_bytes(bytes_of_hex(text.to_utf8())?).set_error(Malformed)
   expect Digest.from_hex(sha256([]).to_hex()) == Ok(sha256([]))
@@ -133,7 +134,8 @@ initial = (
   0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 )
 
-# Follows the bytes after the last hashed block with a one bit, zeros to fill a block, and its size in bits.
+# Returns the bytes after the last hashed block, followed by a one bit, zeros to
+# fill a block, and the size of the message in bits.
 padded : (List(U8), Nat) -> List(U8)
 padded(pending, size) -> [
   *pending,

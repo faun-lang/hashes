@@ -16,8 +16,8 @@ expect blake3([]).to_hex()
 
 # The BLAKE3 of a message that arrives in pieces.
 #
-# It is a value, so messages that start alike can share the work done on their
-# start.
+# If several messages start with the same bytes, you can add those bytes once
+# and continue from the result for each message.
 Blake3 : {key: Words, mode: U32, tree: Tree, pending: List(U8)}.(
   # The size of a digest in bytes, 32.
   digest_size : Nat
@@ -31,8 +31,8 @@ Blake3 : {key: Words, mode: U32, tree: Tree, pending: List(U8)}.(
   # Returns the BLAKE3 of an empty message under a secret key of 32 bytes, or
   # `Error(WrongSize)` for a key of another size.
   #
-  # Only someone with the key can compute the digest, so it shows that the
-  # message came from them and was not changed.
+  # Only someone with the key can compute the digest, so a matching digest shows
+  # that the message came from them and was not changed.
   with_key : List(U8) -> Result(Blake3, [WrongSize({expected: Nat, found: Nat})])
   with_key(key) ->
     if key.size() == 32 then Ok(start(words(key), keyed_hash))
@@ -41,13 +41,12 @@ Blake3 : {key: Words, mode: U32, tree: Tree, pending: List(U8)}.(
   expect Blake3.with_key("password".to_utf8()).map(.digest())
     == Error(WrongSize({expected: 32, found: 8}))
 
-  # Returns a BLAKE3 that derives keys: its message is a secret with plenty of
-  # randomness, and its digest is a new key for the purpose that the context
-  # names.
+  # Returns a BLAKE3 that derives keys. Its message is a secret with plenty of
+  # randomness, and its digest is a new key for the purpose in the context.
   #
   # Write the context into the program, such as `"example.com 2026-12-25 session
-  # tokens"`, and use it for nothing else. A password is not random enough to
-  # be the message.
+  # tokens"`, and don't use it for any other purpose. A password is not random
+  # enough to be the message.
   with_context : Str -> Blake3
   with_context(context) -> (
     key = start(initial, derive_key_context).update(context.to_utf8()).digest()
@@ -83,8 +82,8 @@ Blake3 : {key: Words, mode: U32, tree: Tree, pending: List(U8)}.(
 
   # Returns a digest of any number of bytes.
   #
-  # A shorter one is the beginning of a longer one, and the first 32 bytes are
-  # the bytes of `digest`.
+  # A shorter digest is the beginning of a longer one, and the first 32 bytes
+  # are the bytes of `digest`.
   output : (Blake3, Nat) -> List(U8)
   output(blake3, size) -> (
     root = root_node(blake3)
@@ -103,8 +102,8 @@ Block = (
   U32, U32, U32, U32, U32, U32, U32, U32,
 )
 
-# The value of each whole subtree of 1024-byte chunks so far, the largest
-# first: one for each one bit in the number of chunks.
+# The values of the complete subtrees of 1024-byte chunks so far, largest first.
+# There is one for each bit that is set in the number of chunks.
 Tree = {subtrees: List(Words), chunks: Nat}
 
 # The input of one compression. Compressing it gives the value of a chunk's
@@ -141,8 +140,8 @@ derive_key_material = 64
 start : (Words, U32) -> Blake3
 start(key, mode) -> Blake3({key, mode, tree: {subtrees: [], chunks: 0}, pending: []})
 
-# Adds the subtree that brings the number of its size to `count`, and joins
-# pairs of equal size.
+# Adds a subtree and joins pairs of equal size. `count` is the number of
+# subtrees of its size so far, including this one.
 add_subtree : (List(Words), Words, Nat, Words, U32) -> List(Words)
 add_subtree([*larger, left], right, count, key, mode) if count % 2 == 0 then
   add_subtree(larger, chaining_value(parent(left, right, key, mode)), count / 2, key, mode)
@@ -163,7 +162,7 @@ parent((a, b, c, d, e, f, g, h), (i, j, k, l, m, n, o, p), key, mode) -> {
   flags: mode | is_parent,
 }
 
-# Compresses every block of a chunk but its last, which it returns.
+# Compresses all blocks of a chunk except the last, and returns the last.
 last_block : (Words, U32, Nat, List(U8)) -> Node
 last_block(key, mode, counter, chunk) -> (
   ((value, flags), bytes) =
