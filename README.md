@@ -53,21 +53,21 @@ The time this library takes as a multiple of the time the
 [crc32fast](https://docs.rs/crc32fast) and [adler2](https://docs.rs/adler2)
 crates take, so below 1 is faster. The
 [benchmarks](https://github.com/faun-lang/benchmarks) repository has the
-programs, in `libraries/hashes`.
+programs, in `libraries/hashes`. Rust is built with link-time optimization.
 
-| Case                         | Faun / Rust |
-| ---------------------------- | ----------- |
-| SHA-256 of 1 MiB             | 1.9x        |
-| SHA-256 of 64-byte records   | 2.0x        |
-| SHA-512 of 1 MiB             | 2.3x        |
-| BLAKE3 of 64-byte records    | 3.4x        |
-| Adler-32 of 1 MiB            | 5.1x        |
-| BLAKE3 of 1 MiB              | 13x         |
-| CRC-32 of 1 MiB              | 15x         |
+| Case                       | Faun / Rust |
+| -------------------------- | ----------- |
+| SHA-512 of 1 MiB           | 2.7x        |
+| BLAKE3 of 64-byte records  | 2.9x        |
+| Adler-32 of 1 MiB          | 3.2x        |
+| SHA-256 of 64-byte records | 7.6x        |
+| SHA-256 of 1 MiB           | 8.3x        |
+| BLAKE3 of 1 MiB            | 12x         |
+| CRC-32 of 1 MiB            | 44x         |
 
-Rust is furthest ahead where its crates use vector instructions, for BLAKE3
-and the checksums. The processor measured has no SHA instructions. The sha2
-crate uses them where it finds them, which would widen its lead.
+The processor measured has SHA instructions, which the sha2 crate uses. On one
+without them, SHA-256 takes about twice as long as Rust's. The crates for
+BLAKE3 and the checksums use vector instructions.
 
 ## How to add to your project
 
