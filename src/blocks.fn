@@ -1,8 +1,8 @@
 export {fold_blocks}
 
-# Combines the blocks of a message that arrives in pieces: `pending` is the
-# end of the last piece and `bytes` the next. Returns the state after every
-# block that more bytes follow, and the bytes after those, at most a block.
+# Combines the blocks of a message that arrives in pieces. `pending` has the
+# bytes left from earlier pieces, and `bytes` is the next piece. Returns the
+# state and the bytes left, at most a block, which can be a whole last block.
 fold_blocks : (s, List(U8), List(U8), Nat, (s, List(U8)) -> s) -> (s, List(U8))
 fold_blocks(state, pending, bytes, block_size, combine)
   if pending.size() + bytes.size() <= block_size then (state, pending.concat(bytes))

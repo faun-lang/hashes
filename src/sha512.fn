@@ -13,8 +13,8 @@ expect sha512("abc".to_utf8()).to_hex()
 
 # The SHA-512 of a message that arrives in pieces.
 #
-# It is a value, so messages that start alike can share the work done on their
-# start.
+# If several messages start with the same bytes, you can add those bytes once
+# and continue from the result for each message.
 Sha512 : Progress.(
   # The size of a digest in bytes, 64.
   digest_size : Nat
@@ -50,8 +50,8 @@ expect sha384("abc".to_utf8()).to_hex()
 
 # The SHA-384 of a message that arrives in pieces.
 #
-# It is a value, so messages that start alike can share the work done on their
-# start.
+# If several messages start with the same bytes, you can add those bytes once
+# and continue from the result for each message.
 Sha384 : Progress.(
   # The size of a digest in bytes, 48.
   digest_size : Nat
@@ -79,8 +79,8 @@ Sha384 : Progress.(
   )
 )
 
-# The state after some blocks, the bytes since, at most a block, and the size
-# of the message so far.
+# The state after the last hashed block, the bytes after that block, and the
+# size of the message so far. `pending` is at most one block.
 Progress = {state: State, pending: List(U8), size: Nat}
 
 extend : (Progress, List(U8)) -> Progress
@@ -109,7 +109,8 @@ initial512 = (
   0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
 )
 
-# Follows the bytes after the last hashed block with a one bit, zeros to fill a block, and its size in bits.
+# Returns the bytes after the last hashed block, followed by a one bit, zeros to
+# fill a block, and the size of the message in bits.
 padded : (List(U8), Nat) -> List(U8)
 padded(pending, size) -> [
   *pending,

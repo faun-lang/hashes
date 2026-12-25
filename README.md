@@ -25,26 +25,30 @@ cheap. Use a password hash such as Argon2.
 
 ## Decisions
 
-- **A hash in progress is a value.** Adding bytes returns a new one, and
-  reading the digest changes nothing. Messages that start alike can share
-  the work done on their start.
-- **A digest's type says which algorithm made it.** A `Digest(Sha256)` cannot
-  be compared with a `Digest(Blake3)`, and `Digest.from_hex` rejects text of
-  the wrong length for the algorithm it is used with.
-- **A checksum is a `U32`,** because the formats that have one store and
-  compare it as a number.
-- **Comparing digests is not safe for secrets.** `==` may take longer the more
-  bytes agree, which can help an attacker guess the digest of a message under
-  a key. Faun promises nothing about running time, so the library cannot offer
-  a comparison that does.
-- **MD5 and SHA-1 are left out,** since both are broken.
-  [md5](https://github.com/faun-lang/md5) is for formats that need it.
-- **SHA-224 and SHA-512/256 are left out,** since few formats use them.
+A hash in progress is an ordinary value. Adding bytes returns a new one, and you
+can read the digest at any point and carry on. If several messages start the
+same way, you can hash the shared start once.
+
+Each digest has its algorithm in its type. You can't compare a `Digest(Sha256)`
+with a `Digest(Blake3)`, and `Digest.from_hex` rejects text of the wrong length
+for the algorithm.
+
+A checksum is a `U32`, because the formats that have one store and compare it as
+a number.
+
+Don't compare digests with `==` to check a secret. It may take longer when more
+bytes agree, which can help an attacker guess the digest of a message under a
+key. Faun doesn't guarantee how long any code takes, so the library can't offer
+a safe comparison.
+
+MD5 and SHA-1 are broken, so they aren't included. Use
+[md5](https://github.com/faun-lang/md5) for a format that needs MD5. SHA-224 and
+SHA-512/256 aren't included either, because few formats use them.
 
 The names follow Rust's [blake3](https://docs.rs/blake3) and
-[sha2](https://docs.rs/sha2), without `finalize`, since reading a digest
-finishes nothing. A digest type for each algorithm, with `from_hex` and
-`to_hex`, follows [Roc's](https://roc-lang.org/builtins/main/Crypto/).
+[sha2](https://docs.rs/sha2), without `finalize`, since you can keep adding
+bytes after you read a digest. A digest type for each algorithm, with `from_hex`
+and `to_hex`, follows [Roc's](https://roc-lang.org/builtins/main/Crypto/).
 
 ## Beside Rust's crates
 
